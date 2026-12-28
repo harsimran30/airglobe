@@ -40,5 +40,6 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/configure-pages@v6 # fails with a clear message if Pages is off
       - id: deployment
         uses: actions/deploy-pages@v5
