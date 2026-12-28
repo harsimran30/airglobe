@@ -7,15 +7,22 @@ export interface NamedPlace extends LatLon {
 }
 
 export const MAX_IN_VIEW = 80;
+const MAX_IN_MARGIN = 40;
 const KM_PER_DEG = 111.2;
 
 /** On-screen gap between dots, matched to the marker sizes in mapStyle. */
 const gapPx = (zoom: number) => (zoom < 4 ? 22 : 30);
 
-const inside = (b: Bounds, lat: number, lon: number): boolean => {
+export const inside = (b: Bounds, lat: number, lon: number): boolean => {
   if (lat < b.south || lat > b.north) return false;
   // The box may run past ±180°.
   return (lon >= b.west && lon <= b.east) || (lon + 360 >= b.west && lon + 360 <= b.east) || (lon - 360 >= b.west && lon - 360 <= b.east);
+};
+
+export const widen = (b: Bounds, by: number): Bounds => {
+  const dy = (b.north - b.south) * by;
+  const dx = (b.east - b.west) * by;
+  return { south: Math.max(-90, b.south - dy), north: Math.min(90, b.north + dy), west: b.west - dx, east: b.east + dx };
 };
 
 /** ~29 000 places, largest first. Coordinates sit in typed arrays; names are only cut out when a place is shown. */
@@ -39,24 +46,31 @@ export class PlaceIndex {
     return this.#lines.length;
   }
 
-  /** The largest places in view that fit without overlapping, so zooming in reveals smaller towns. */
-  pick(b: Bounds, zoom: number, max = MAX_IN_VIEW): NamedPlace[] {
+  /**
+   * The largest places in view that fit without overlapping, so zooming in reveals smaller towns.
+   * Places in the wider `around` box follow, and never push one out of the view.
+   */
+  pick(b: Bounds, zoom: number, around?: Bounds): NamedPlace[] {
     const pxPerDeg = (512 * 2 ** zoom) / 360;
     const gap2 = gapPx(zoom) ** 2;
     const chosen: number[] = [];
-    for (let i = 0; i < this.#lines.length && chosen.length < max; i++) {
-      const lat = this.#lat[i]!;
-      const lon = this.#lon[i]!;
-      if (!inside(b, lat, lon)) continue;
-      const stretch = 1 / Math.max(0.1, Math.cos((lat * Math.PI) / 180)); // Mercator
-      const clash = chosen.some((j) => {
-        const span = Math.abs(this.#lon[j]! - lon);
-        const dx = Math.min(span, 360 - span) * pxPerDeg;
-        const dy = (this.#lat[j]! - lat) * pxPerDeg * stretch;
-        return dx * dx + dy * dy < gap2;
-      });
-      if (!clash) chosen.push(i);
-    }
+    const fill = (box: Bounds, max: number, skip?: Bounds) => {
+      for (let i = 0; i < this.#lines.length && chosen.length < max; i++) {
+        const lat = this.#lat[i]!;
+        const lon = this.#lon[i]!;
+        if (!inside(box, lat, lon) || (skip && inside(skip, lat, lon))) continue;
+        const stretch = 1 / Math.max(0.1, Math.cos((lat * Math.PI) / 180)); // Mercator
+        const clash = chosen.some((j) => {
+          const span = Math.abs(this.#lon[j]! - lon);
+          const dx = Math.min(span, 360 - span) * pxPerDeg;
+          const dy = (this.#lat[j]! - lat) * pxPerDeg * stretch;
+          return dx * dx + dy * dy < gap2;
+        });
+        if (!clash) chosen.push(i);
+      }
+    };
+    fill(b, MAX_IN_VIEW);
+    if (around) fill(around, chosen.length + MAX_IN_MARGIN, b);
     return chosen.map((i) => this.#read(i));
   }
 

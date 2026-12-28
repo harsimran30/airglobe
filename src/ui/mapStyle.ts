@@ -25,7 +25,11 @@ const STATION_DOTS = 6;
 const topo = world as unknown as Topology<{ countries: GeometryCollection }>;
 
 /** Rings that step across ±180° (Fiji, Chukotka) would draw a band around the globe. Unroll them instead. */
-function countries() {
+const countries = (() => {
+  let done: ReturnType<typeof unroll> | undefined;
+  return () => (done ??= unroll());
+})();
+function unroll() {
   const fc = feature(topo, topo.objects.countries);
   for (const f of fc.features) {
     const g = f.geometry;

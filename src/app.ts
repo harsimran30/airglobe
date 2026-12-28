@@ -2,6 +2,7 @@ import { SCALES, type ScaleId } from './core/aqi';
 import { ApiError, isAbort } from './core/errors';
 import { Disposer, Poller } from './core/lifecycle';
 import { fromHash, toHash, type LinkedPlace } from './core/link';
+import { inside, widen } from './core/places';
 import type { Bounds, CitiesResult, CityAqi, LatLon } from './core/types';
 import { detail, type DetailState } from './ui/detail';
 import { countryName, h, icon, ICONS, storage } from './ui/dom';
@@ -55,6 +56,8 @@ export class App {
   #stationsCtl: AbortController | undefined;
   #regionCtl: AbortController | undefined;
   #stationsFor: { bounds: Bounds; zoom: number; at: number } | undefined;
+  /** Places on the map at region zoom: the view plus a margin, so a short pan reveals dots instead of gaps. */
+  #around: CityAqi[] = [];
   #viewTimer: ReturnType<typeof setTimeout> | undefined;
   /** The token form is open: background refreshes must not redraw over it. */
   #asking = false;
@@ -166,6 +169,7 @@ export class App {
     if (this.#map.zoom < REGION_MIN_ZOOM || !this.#layers.cities) {
       if (!this.#view.region) return;
       this.#view = { ...this.#view, region: null };
+      this.#around = [];
       this.#problem('region', null);
       if (!this.#detail) this.#render();
       return this.#map.setCities(this.#view.cities?.cities ?? []);
@@ -174,9 +178,19 @@ export class App {
     const { sensors } = this.#layers;
     const scale = this.#view.scale;
     try {
-      const region = await this.data.call('region', [this.#map.bounds, this.#map.zoom, { stations: this.#waqiOn, sensors, scale }], ctl.signal);
+      const view = this.#map.bounds;
+      const ask = (quick: boolean) => this.data.call('region', [view, this.#map.zoom, { stations: this.#waqiOn, sensors, scale, quick, margin: 0.2 }], ctl.signal);
+      let region = await ask(true);
       if (ctl.signal.aborted) return;
-      this.#view = { ...this.#view, region };
+      if (region.missing) {
+        // Show what is known at once, among the dots already there. The rest needs the network.
+        const known = new Set(region.cities.map((c) => c.id));
+        if (known.size) await this.#map.setCities([...region.cities, ...this.#around.filter((c) => !known.has(c.id))]);
+        region = await ask(false);
+        if (ctl.signal.aborted) return;
+      }
+      this.#around = region.cities;
+      this.#view = { ...this.#view, region: { ...region, cities: region.cities.filter((c) => inside(view, c.lat, c.lon)) } };
       this.#problem('region', region.missing ? `${region.missing} places in view did not load. Retrying soon.` : null);
       if (!this.#detail) this.#render();
       await this.#map.setCities(region.cities);
@@ -227,9 +241,7 @@ export class App {
     const view = this.#map.bounds;
     const last = this.#stationsFor;
     if (!force && last && contains(last.bounds, view) && zoom < last.zoom + 2 && Date.now() - last.at < 10 * MIN) return;
-    const dy = (view.north - view.south) * 0.25;
-    const dx = (view.east - view.west) * 0.25;
-    const bounds = { south: Math.max(-90, view.south - dy), north: Math.min(90, view.north + dy), west: view.west - dx, east: view.east + dx };
+    const bounds = widen(view, 0.25);
     this.#stationsCtl?.abort();
     const ctl = (this.#stationsCtl = new AbortController());
     try {
@@ -253,7 +265,7 @@ export class App {
       void this.#loadStations();
       if (this.#sensorsDue()) this.#pollers.sensors.kick();
       this.#syncChips();
-    }, 350);
+    }, 150);
   }
 
   // ---- layers --------------------------------------------------------------------------------
@@ -359,7 +371,7 @@ export class App {
 
   #pick(hit: Hit): void {
     const p = hit.props;
-    if (hit.layer === 'sensors') return this.#open({ ...hit.at, kind: p.m ? 'station' : 'sensor', title: p.n || `Sensor ${p.i}`, region: p.p || coords(hit.at), aqi: this.#view.scale === 'us' ? p.a : p.b, at: p.t, sensor: { id: p.i, pm25: p.f ?? null, pm10: p.c ?? null } });
+    if (hit.layer === 'sensors') return this.#open({ ...hit.at, kind: p.m ? 'station' : 'sensor', title: p.n || `Sensor ${p.i}`, region: p.p || coords(hit.at), aqi: this.#view.scale === 'us' ? p.a : p.b, other: this.#view.scale === 'us' ? p.b : p.a, at: p.t, sensor: { id: p.i, pm25: p.f ?? null, pm10: p.c ?? null } });
     if (hit.layer === 'stations') return this.#open({ ...hit.at, kind: 'station', title: p.n || 'Station', region: '', aqi: p.a, at: p.t || null }, { uid: p.i });
     const city = hit.layer === 'cities' ? this.#shown.find((c) => c.id === p.i) : undefined;
     if (city) this.#openPlace({ ...city, region: countryName(city.cc) });
@@ -368,7 +380,7 @@ export class App {
 
   /** What the map is showing right now: the region's cities, or the world sample. */
   get #shown(): CityAqi[] {
-    return (this.#view.region ?? this.#view.cities)?.cities ?? [];
+    return this.#view.region ? this.#around : (this.#view.cities?.cities ?? []);
   }
 
   #openPlace(p: LatLon & { name: string; region: string }, fly?: number, unnamed = false): void {
@@ -427,7 +439,7 @@ export class App {
       errors.push(message(e));
       update(() => ({ errors: [...errors] }));
     };
-    const jobs = [this.data.call('point', [at, scale], ctl.signal).then((model) => update((d) => ({ model, ...(d.kind === 'model' && { aqi: model.aqi, at: model.at }) })), fail)];
+    const jobs = [this.data.call('point', [at, scale], ctl.signal).then((model) => update((d) => ({ model, ...(d.kind === 'model' && { aqi: model.aqi, other: model.other, at: model.at }) })), fail)];
     if (uid != null) {
       jobs.push(this.data.call('station', [uid, this.#token], ctl.signal).then((station) => update((d) => ({ station, title: d.near ? d.title : station.name, aqi: station.aqi ?? d.aqi, at: station.at ?? d.at })), fail));
     } else if (!base.sensor) {
@@ -436,9 +448,9 @@ export class App {
           if (unnamed && town && !ctl.signal.aborted) this.#setHash(toHash({ ...at, name: `Near ${town.name}`, region: countryName(town.cc) }));
           update((d) => {
             const name = unnamed && town ? { title: `Near ${town.name}`, region: countryName(town.cc) } : {};
-            if (!live) return { ...name, near: undefined, kind: 'model' as const, ...(d.kind !== 'model' && { aqi: d.model?.aqi ?? null, at: d.model?.at ?? null }) };
-            const { aqi, ...near } = live;
-            return { ...name, near, aqi, at: near.at, kind: near.by };
+            if (!live) return { ...name, near: undefined, kind: 'model' as const, ...(d.kind !== 'model' && { aqi: d.model?.aqi ?? null, other: d.model?.other, at: d.model?.at ?? null }) };
+            const { aqi, other, ...near } = live;
+            return { ...name, near, aqi, other, at: near.at, kind: near.by };
           });
         }, fail),
       );

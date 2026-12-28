@@ -40,7 +40,7 @@ export interface Scale {
 }
 
 export const SCALES: Record<ScaleId, Scale> = {
-  us: { id: 'us', label: 'US AQI', bands: US_BANDS, limit: 100, bad: 'unhealthy' },
+  us: { id: 'us', label: 'US AQI', bands: US_BANDS, limit: 100, bad: 'unhealthy', note: 'The US and India turn the same pollution into different AQI numbers. The whole map uses one scale at a time, so places stay comparable.' },
   in: {
     id: 'in',
     label: 'India AQI',

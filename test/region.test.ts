@@ -39,8 +39,13 @@ describe('live readings', () => {
   it('prefers the nearest fresh station, whichever network has it', () => {
     const official = rows([-33.87, 151.35, 80, NOW, 1], [-33.87, 151.24, 40, NOW, 2], [-33.87, 151.2, 5, NOW - 5 * HOUR, 3]);
     expect(official.length % STRIDE).toBe(0);
-    expect(measuredNear(at, { ...none, official }, NOW)).toEqual({ by: 'station', aqi: 40, km: 4, at: NOW });
+    expect(measuredNear(at, { ...none, official }, NOW)).toEqual({ by: 'station', aqi: 40, other: 20, km: 4, at: NOW });
     expect(measuredNear(at, { ...none, official, waqi: rows([-33.87, 151.21, 55, NOW, 9]) }, NOW)).toMatchObject({ aqi: 55, uid: 9 });
+  });
+  it('uses a reading up to 6 hours old, but only when nothing fresher is near', () => {
+    const old = (h: number) => rows([-33.87, 151.2, 90, NOW - h * HOUR, 1]);
+    expect(measuredNear(at, { ...none, official: old(5.5) }, NOW)).toMatchObject({ aqi: 90 });
+    expect(measuredNear(at, { ...none, official: old(6.5) }, NOW)).toBeNull();
   });
   it('ignores stations in the next town', () => expect(measuredNear(at, { ...none, official: rows([-32.93, 151.78, 90, NOW, 1]) }, NOW)).toBeNull());
   it('needs three low-cost sensors, and takes the median', () => {
@@ -133,6 +138,43 @@ describe('region()', () => {
     const town = (await s.region(SYDNEY, 8, { ...on, scale: 'in' })).cities.find((c) => c.name === 'Sydney')!;
     expect(town).toMatchObject({ aqi: 8 });
     expect(town.measured).toBeUndefined();
+  });
+  it('answers at once from memory, and asks the model only for places without a reading', async () => {
+    const base = model();
+    const asked: number[] = [];
+    const s = service(vi.fn(async (url: string) => {
+      const u = new URL(url);
+      if (!u.host.startsWith('services9')) {
+        asked.push(u.searchParams.get('latitude')!.split(',').length);
+        return base(url);
+      }
+      const attributes = { location_id: 7, location: 'Pusa', lastUpdated: new Date(NOW).toISOString(), value: 55, provider_name: 'CPCB', instrument_name: 'Government Monitor' };
+      return new Response(JSON.stringify({ features: u.pathname.includes('/0/') ? [{ attributes, geometry: { x: 77.2, y: 28.65 } }] : [] }));
+    }));
+    const north = { south: 26, north: 31, west: 74, east: 80 };
+    await s.sensors(false);
+    const quick = await s.region(north, 6, { ...on, quick: true });
+    expect(quick.cities.length).toBeGreaterThan(0);
+    expect(quick.cities.every((c) => c.measured)).toBe(true);
+    expect(asked).toEqual([]);
+    const full = await s.region(north, 6, on);
+    expect(asked.reduce((a, b) => a + b, 0)).toBe(quick.missing);
+    expect(full).toMatchObject({ missing: 0 });
+    expect(await s.region(north, 6, { ...on, quick: true })).toEqual(full);
+  });
+  it('reuses the world sample instead of asking for its cities again', async () => {
+    const asked: number[] = [];
+    const base = model();
+    const s = service(vi.fn(async (url: string) => {
+      asked.push(new URL(url).searchParams.get('latitude')!.split(',').length);
+      return base(url);
+    }));
+    await s.cities();
+    asked.length = 0;
+    const quick = await s.region(AUSTRALIA, 3, { ...on, quick: true });
+    expect(quick.cities.map((c) => c.name)).toContain('Sydney');
+    await s.region(AUSTRALIA, 3, on);
+    expect(asked.reduce((a, b) => a + b, 0)).toBe(quick.missing);
   });
   it('switches scale without asking the network again', async () => {
     const fn = model();

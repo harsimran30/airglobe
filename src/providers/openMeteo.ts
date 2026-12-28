@@ -143,9 +143,11 @@ export function parsePoint(body: unknown, at: LatLon, scale: ScaleId = 'us'): Po
     const v = num(current[field]);
     if (v != null) pollutants[key] = v;
   }
+  const now = Math.floor((at0 - start) / HOUR);
   return {
     ...at,
-    aqi: aqi[Math.floor((at0 - start) / HOUR)] ?? null,
+    aqi: aqi[now] ?? null,
+    other: currentAqi(row.hourly, scale === 'us' ? 'in' : 'us')[now] ?? null,
     at: at0,
     utcOffsetSec: num(row.utc_offset_seconds) ?? 0,
     pollutants,

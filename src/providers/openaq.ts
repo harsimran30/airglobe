@@ -1,3 +1,4 @@
+import { MAX_AGE_MS } from '../core/measured';
 import { pmIndex } from '../core/aqi';
 import { ApiError } from '../core/errors';
 import type { GroundPoint } from '../core/ground';
@@ -15,8 +16,6 @@ const LAYERS = { pm25: 0, pm10: 1 } as const;
 type Pollutant = keyof typeof LAYERS;
 
 export const OPENAQ_LIMITS = { maxConcurrent: 2, capacity: 40, refillPerSec: 1 };
-/** Stations report hourly and the feed itself runs hourly, so honest readings can be 2 to 3 h old. */
-const MAX_AGE_MS = 6 * 3_600_000;
 /** Clocks on some instruments run ahead. */
 const MAX_AHEAD_MS = 15 * 60_000;
 const MAX_PAGES = 20;

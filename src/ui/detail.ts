@@ -10,6 +10,8 @@ export interface DetailState extends LatLon {
   title: string;
   region: string;
   aqi: number | null;
+  /** The same air on the scale not in use. */
+  other?: number | null | undefined;
   /** When the headline value was measured, epoch ms. */
   at: number | null;
   /** Set when a city shows a nearby reading instead of the model. */
@@ -79,6 +81,9 @@ export function planLine(m: PointDetail, aqi: number | null, now = Date.now()): 
 export function detail(s: DetailState, act: DetailActions): { el: HTMLElement; mounted(): void } {
   const scale = SCALES[s.scale];
   const band = s.aqi == null ? null : bandOf(s.aqi, scale);
+  const alt = SCALES[s.scale === 'us' ? 'in' : 'us'];
+  // Only where people meet both numbers; elsewhere India's scale is noise.
+  const both = s.other != null && (s.scale === 'in' || /(^|, )India$|^CPCB$/.test(s.region));
   const plan = s.model ? planLine(s.model, s.aqi) : null;
   const pm25 = s.sensor?.pm25 ?? s.model?.pollutants.pm25 ?? null;
   const sky = h('canvas', { class: 'sky', 'aria-hidden': 'true' });
@@ -103,6 +108,7 @@ export function detail(s: DetailState, act: DetailActions): { el: HTMLElement; m
       h('div', {}, h('h1', {}, s.title), h('p', { class: 'muted' }, [s.region, scale.label, s.near ? sourceLabel(s.near) : SOURCE[s.kind], s.at && s.kind !== 'model' ? ago(s.at) : ''].filter(Boolean).join(' · '))),
     ),
     band ? h('p', { class: 'advice' }, h('b', {}, `${band.name}. `), band.advice) : !s.loading && h('p', { class: 'advice' }, 'There is no current reading here.'),
+    both && h('p', { class: 'muted' }, `${alt.label} for the same air: ${s.other}, ${bandOf(s.other!, alt).name.toLowerCase()}.`),
     plan && h('p', { class: 'plan' }, plan),
     gap != null && h('p', { class: 'muted' }, `The model puts this area at ${gap}. A street-level reading and a 10–45 km model cell often differ.`),
     h('button', { type: 'button', class: 'button quiet home', 'aria-pressed': String(s.home), onclick: act.toggleHome }, s.home ? 'The app opens here. Undo' : 'Open the app here every time'),

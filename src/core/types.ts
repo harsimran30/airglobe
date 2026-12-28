@@ -59,6 +59,8 @@ export type PollutantKey = 'pm25' | 'pm10' | 'no2' | 'o3' | 'so2' | 'co';
 /** Modelled air at a point. Concentrations in µg/m³. */
 export interface PointDetail extends LatLon {
   aqi: number | null;
+  /** The same air on the scale not in use. */
+  other?: number | null;
   at: number;
   utcOffsetSec: number;
   pollutants: Partial<Record<PollutantKey, number>>;
@@ -68,7 +70,7 @@ export interface PointDetail extends LatLon {
 
 /** What the ground says about a point: a live reading if one is close, and the nearest town. */
 export interface Nearby {
-  live: (Measured & { aqi: number }) | null;
+  live: (Measured & { aqi: number; other?: number }) | null;
   town: { name: string; cc: string; km: number } | null;
 }
 

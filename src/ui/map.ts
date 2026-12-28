@@ -15,6 +15,7 @@ export interface MapEvents {
 }
 
 const TOUCH_RADIUS = 14;
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export type MapSurface = Pick<MapView, 'zoom' | 'bounds' | 'setCities' | 'setPoints' | 'setVisible' | 'setScale' | 'highlightBand' | 'select' | 'showCountry' | 'setInsets' | 'toggleGlobe' | 'dispose'>;
 
@@ -51,6 +52,8 @@ class MapView {
   readonly #writes = new Map<LayerId, Promise<void>>();
   #insets = { top: 0, bottom: 0, left: 0, right: 0 };
   #marker: Marker | undefined;
+  /** Fingerprint of the cities on the map, so an unchanged refresh costs nothing. */
+  #shown = '';
   #scale: Scale;
 
   constructor(container: HTMLElement, scale: Scale, private readonly events: MapEvents) {
@@ -68,6 +71,10 @@ class MapView {
       maxZoom: 16,
       attributionControl: false,
       maxTileCacheSize: 60,
+      // Numbers belong to their dots: fading them makes every refresh flicker.
+      fadeDuration: 0,
+      // Phones report 3 or more, which more than doubles the pixels to fill for no visible gain.
+      pixelRatio: Math.min(devicePixelRatio || 1, 2),
       dragRotate: false,
       pitchWithRotate: false,
     }));
@@ -87,7 +94,18 @@ class MapView {
     // Tile and source failures are expected offline. Log them without taking the app down.
     map.on('error', (e) => console.debug('map:', e.error?.message ?? e));
     const pointer = matchMedia('(hover: hover)').matches;
-    if (pointer) map.on('mousemove', (e) => (map.getCanvas().style.cursor = this.#nearest(e) ? 'pointer' : ''));
+    if (pointer) {
+      // Hit-testing reads back the rendered features: once per frame at most, and never while the map moves.
+      let last: MapMouseEvent | undefined;
+      map.on('mousemove', (e) => {
+        if (!last) requestAnimationFrame(() => {
+          const at = last!;
+          last = undefined;
+          if (!this.#d.disposed && !map.isMoving()) map.getCanvas().style.cursor = this.#nearest(at) ? 'pointer' : '';
+        });
+        last = e;
+      });
+    }
   }
 
   get zoom() {
@@ -119,7 +137,9 @@ class MapView {
 
   async setCities(cities: CityAqi[]): Promise<void> {
     await this.#ready;
-    if (this.#d.disposed) return;
+    const key = cities.map((c) => `${c.id}:${c.aqi}${c.measured ? 'm' : ''}`).join();
+    if (this.#d.disposed || key === this.#shown) return;
+    this.#shown = key;
     await this.#source('cities').setData({
       type: 'FeatureCollection',
       features: cities.map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon, c.lat] }, properties: { i: c.id, a: c.aqi, b: c.aqi, ...(c.measured && { m: 1 }) } })),
@@ -190,7 +210,7 @@ class MapView {
     if (!at) return;
     this.#marker = new Marker({ element: h('div', { class: 'pin' }) }).setLngLat([at.lon, at.lat]).addTo(this.#map);
     const zoom = fly == null ? this.zoom : Math.max(fly, this.zoom);
-    this.#map.easeTo({ center: [at.lon, at.lat], zoom, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900 });
+    this.#map.easeTo({ center: [at.lon, at.lat], zoom, padding: this.#insets, duration: still() ? 0 : 700 });
   }
 
   /** Frames a whole country. False when it isn't in the bundled outlines. */
@@ -199,13 +219,15 @@ class MapView {
     const fit = box && this.#map.cameraForBounds(box, { padding: 12 });
     if (!fit) return false;
     // The US, Canada or Russia fits a phone only below region zoom, where its towns would never load
-    this.#map.easeTo({ center: fit.center!, zoom: Math.max(fit.zoom!, REGION_MIN_ZOOM + 0.02), bearing: 0, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 900 });
+    this.#map.easeTo({ center: fit.center!, zoom: Math.max(fit.zoom!, REGION_MIN_ZOOM + 0.02), bearing: 0, padding: this.#insets, duration: still() ? 0 : 700 });
     return true;
   }
 
   setInsets(p: { top: number; bottom: number; left: number; right: number }): void {
+    const first = !Object.values(this.#insets).some(Boolean);
     this.#insets = p;
-    this.#map.easeTo({ padding: p, duration: 0 });
+    // In step with the sheet's own slide in style.css
+    this.#map.easeTo({ padding: p, duration: first || still() ? 0 : 220 });
   }
 
   toggleGlobe(): boolean {

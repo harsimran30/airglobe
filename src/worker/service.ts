@@ -6,7 +6,7 @@ import { packRows, toLayer, type GroundPoint } from '../core/ground';
 import { HttpClient } from '../core/http';
 import { LruCache } from '../core/lru';
 import { measuredNear, type LiveRows } from '../core/measured';
-import { PlaceIndex } from '../core/places';
+import { inside, PlaceIndex, widen } from '../core/places';
 import type { Bounds, CitiesResult, CityAqi, LatLon, Nearby, ParsedLayer, Place, PointDetail, PointLayer, RegionResult, StationDetail } from '../core/types';
 import { fetchAqiMatrix, fetchPoint, matrixHour, OPEN_METEO_LIMITS, searchPlaces, type AqiMatrix } from '../providers/openMeteo';
 import { fetchOpenAq, OPENAQ_LIMITS } from '../providers/openaq';
@@ -16,6 +16,8 @@ import { fetchStation, fetchStations, WAQI_LIMITS } from '../providers/waqi';
 const HOUR = 3_600_000;
 const MATRIX_KEY = `cities:v3:${cityRows.length}`;
 /** Refetch after this long even though the horizon is 13 h, to pick up new model runs. */
+/** Degrees. The model's finest cell is 0.1°. */
+const SAME_CELL = 0.05;
 const MATRIX_MAX_AGE = 6 * HOUR;
 /** Floor between full refetches, so a wrong device clock can't burn the daily quota. */
 const REFETCH_GAP = 30 * 60_000;
@@ -99,21 +101,27 @@ export class DataService {
 
   /**
    * Cities for the current view: a fresh nearby measurement where there is one, else the model.
-   * Only places not seen in the last few hours cost a request, so panning back is free.
+   * Only places with neither a reading nor a recent forecast cost a request, so panning back is free.
+   * `quick` answers from memory alone, and counts what it lacks as `missing`.
    */
-  async region(bounds: Bounds, zoom: number, use: { stations: boolean; sensors: boolean; scale?: ScaleId }, signal?: AbortSignal): Promise<RegionResult> {
+  async region(bounds: Bounds, zoom: number, use: { stations: boolean; sensors: boolean; scale?: ScaleId; quick?: boolean; margin?: number }, signal?: AbortSignal): Promise<RegionResult> {
     const scale = use.scale ?? 'us';
     this.#places ??= new PlaceIndex(placesText);
     const now = Date.now();
-    const picked = this.#places.pick(bounds, zoom);
+    // The margin lets a short pan reveal dots instead of gaps, but only with what is known: it is never worth a request.
+    const picked = this.#places.pick(bounds, zoom, use.margin ? widen(bounds, use.margin) : undefined);
+    const inView = (p: LatLon) => inside(bounds, p.lat, p.lon);
     const rows = new Map<number, Row>();
     for (const p of picked) {
-      const row = this.#regionRows.get(String(p.id));
+      const row = this.#regionRows.get(String(p.id)) ?? this.#worldRow(p);
       if (row && matrixHour(row, now) >= 0) rows.set(p.id, row);
     }
-    const wanted = picked.filter((p) => !rows.has(p.id));
+    const { official, sensors } = this.#live();
+    const rowsInUse = { official: use.sensors ? official : null, waqi: use.stations ? this.#stationRows : null, sensors: use.sensors ? sensors : [] };
+    const live = new Map(picked.map((p) => [p.id, measuredNear(p, rowsInUse, now, scale)]));
+    const wanted = picked.filter((p) => !rows.has(p.id) && !live.get(p.id) && inView(p));
     let failure: unknown;
-    if (wanted.length) {
+    if (wanted.length && !use.quick) {
       try {
         const m = await fetchAqiMatrix(this.#air, wanted, { priority: 1, ...(signal && { signal }) });
         wanted.forEach((p, i) => {
@@ -128,19 +136,17 @@ export class DataService {
       }
     }
     const cities: CityAqi[] = [];
-    const { official, sensors } = this.#live();
-    const rowsInUse = { official: use.sensors ? official : null, waqi: use.stations ? this.#stationRows : null, sensors: use.sensors ? sensors : [] };
     for (const p of picked) {
-      const live = measuredNear(p, rowsInUse, now, scale);
+      const reading = live.get(p.id);
       const row = rows.get(p.id);
       const modelled = row ? plane(row, scale)[Math.max(0, matrixHour(row, now))]! : -1;
-      if (live) {
-        const { aqi, ...measured } = live;
+      if (reading) {
+        const { aqi, other: _, ...measured } = reading;
         cities.push({ ...p, aqi, measured });
       } else if (modelled >= 0) cities.push({ ...p, aqi: modelled });
     }
     if (failure && (isAborted(signal) || !cities.length)) throw failure;
-    return { cities, at: Math.floor(now / HOUR) * HOUR, missing: picked.length - cities.length };
+    return { cities, at: Math.floor(now / HOUR) * HOUR, missing: picked.filter(inView).length - cities.filter(inView).length };
   }
 
   /**
@@ -199,6 +205,15 @@ export class DataService {
       })
       .finally(() => (this.#openaqLoad = undefined));
     return this.#openaqLoad;
+  }
+
+  /** The world sample already covers most big cities, and Open-Meteo allows 600 places a minute, so never ask twice. */
+  #worldRow(p: LatLon): Row | undefined {
+    const m = this.#matrix;
+    if (!m) return undefined;
+    const i = cityRows.findIndex((r) => Math.abs((r[2] as number) - p.lat) < SAME_CELL && Math.abs((r[3] as number) - p.lon) < SAME_CELL);
+    const cut = (a: Int16Array) => a.subarray(i * m.hours, (i + 1) * m.hours);
+    return i < 0 || m.values[i * m.hours]! < 0 ? undefined : { start: m.start, hours: m.hours, values: cut(m.values), india: cut(m.india) };
   }
 
   #live(): LiveRows {

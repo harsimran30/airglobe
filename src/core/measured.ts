@@ -1,5 +1,5 @@
 import type { ScaleId } from './aqi';
-import type { LatLon, Measured } from './types';
+import type { LatLon, Nearby } from './types';
 
 /** Flat readings kept in the worker: [lat, lon, US AQI, epoch ms, id, India AQI] per row. India is NaN for sources that only publish the US index. */
 export const STRIDE = 6;
@@ -8,11 +8,13 @@ const STATION_KM = 20;
 const SENSOR_KM = 10;
 /** Cheap sensors drift one by one, so a town needs three that can outvote a bad one. */
 const SENSOR_QUORUM = 3;
-/** CPCB and others publish 1 to 3 h behind. The age is always shown beside the value. */
-const MAX_AGE_MS = 4 * 3_600_000;
+/** CPCB often arrives 3 to 4 h late, so a tighter limit makes Indian cities flip to the model. The age is always shown beside the value. */
+export const MAX_AGE_MS = 6 * 3_600_000;
 const KM_PER_DEG = 111.2;
+/** Air changes with time as well as place: a reading an hour older has to be this much closer to win. */
+const KM_PER_HOUR = 4;
 
-function within(rows: Float64Array, at: LatLon, km: number, now: number, scale: ScaleId): { aqi: number; km: number; at: number; id: number }[] {
+function within(rows: Float64Array, at: LatLon, km: number, now: number, scale: ScaleId): { aqi: number; other: number; km: number; at: number; id: number }[] {
   const found = [];
   const k = Math.cos((at.lat * Math.PI) / 180);
   const dLat = km / KM_PER_DEG;
@@ -22,10 +24,13 @@ function within(rows: Float64Array, at: LatLon, km: number, now: number, scale: 
     const span = Math.abs(rows[r + 1]! - at.lon);
     const d = Math.hypot(y, Math.min(span, 360 - span) * k) * KM_PER_DEG;
     const aqi = rows[r + COLUMN[scale]]!;
-    if (d <= km && aqi >= 0) found.push({ aqi, km: d, at: rows[r + 3]!, id: rows[r + 4]! });
+    if (d <= km && aqi >= 0) found.push({ aqi, other: rows[r + COLUMN[scale === 'us' ? 'in' : 'us']]!, km: d, at: rows[r + 3]!, id: rows[r + 4]! });
   }
   return found;
 }
+
+/** WAQI rows carry no concentrations, so they have no value on India's scale. */
+const known = (other: number) => (other >= 0 ? { other } : {});
 
 export interface LiveRows {
   /** Government monitors from OpenAQ. */
@@ -35,14 +40,16 @@ export interface LiveRows {
   sensors: readonly (Float64Array | null)[];
 }
 
-/** Best live reading for a place: the nearest official station, else the median of nearby low-cost sensors, else nothing. */
-export function measuredNear(at: LatLon, live: LiveRows, now = Date.now(), scale: ScaleId = 'us'): (Measured & { aqi: number }) | null {
-  const nearest = (rows: Float64Array | null) => (rows ? within(rows, at, STATION_KM, now, scale).sort((a, b) => a.km - b.km)[0] : undefined);
+/** Best live reading for a place: the official station that is nearest and freshest, else the median of nearby low-cost sensors, else nothing. */
+export function measuredNear(at: LatLon, live: LiveRows, now = Date.now(), scale: ScaleId = 'us'): Nearby['live'] {
+  const cost = (r: { km: number; at: number }) => r.km + (Math.max(0, now - r.at) / 3_600_000) * KM_PER_HOUR;
+  const nearest = (rows: Float64Array | null) => (rows ? within(rows, at, STATION_KM, now, scale).sort((a, b) => cost(a) - cost(b))[0] : undefined);
   const official = nearest(live.official);
   const waqi = nearest(live.waqi);
-  const station = official && waqi ? (waqi.km < official.km ? waqi : official) : (official ?? waqi);
-  if (station) return { by: 'station', aqi: station.aqi, km: Math.round(station.km), at: station.at, ...(station === waqi && { uid: station.id }) };
+  const station = official && waqi ? (cost(waqi) < cost(official) ? waqi : official) : (official ?? waqi);
+  if (station) return { by: 'station', aqi: station.aqi, ...known(station.other), km: Math.round(station.km), at: station.at, ...(station === waqi && { uid: station.id }) };
   const group = live.sensors.flatMap((rows) => (rows ? within(rows, at, SENSOR_KM, now, scale) : [])).sort((a, b) => a.aqi - b.aqi);
   if (group.length < SENSOR_QUORUM) return null;
-  return { by: 'sensors', aqi: group[group.length >> 1]!.aqi, count: group.length, at: Math.max(...group.map((g) => g.at)) };
+  const median = group[group.length >> 1]!;
+  return { by: 'sensors', aqi: median.aqi, ...known(median.other), count: group.length, at: Math.max(...group.map((g) => g.at)) };
 }

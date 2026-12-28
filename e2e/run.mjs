@@ -136,6 +136,7 @@ await step('India shows live monitors with no token', async () => {
   await until(page, () => /Official station/.test(document.querySelector('.headline')?.textContent ?? ''));
   await page.waitForTimeout(2500);
   await shot(page, '12-delhi');
+  assert.match(await page.locator('.detail').innerText(), /India AQI for the same air: \d+, /);
   await page.click('.hero .round:not(.star, .share)');
   return (await page.locator('.overview .muted').first().innerText()).slice(0, 60);
 });
@@ -200,6 +201,9 @@ await step('zooming in loads 11,000 sensors through the worker, not the UI threa
 });
 await step('blob URLs are revoked after use', async () => assert.equal(await liveBlobs(p), 1, 'only MapLibre\'s worker URL may remain'));
 await step('clicking a cluster zooms in, clicking a sensor opens it', async () => {
+  // Town dots off, so clicks land on sensors rather than walking the map from town to town
+  await p.click('.chips button:nth-child(1)');
+  await p.waitForTimeout(500);
   for (let i = 0; i < 120; i++) {
     await p.mouse.click(460 + ((i * 197) % 740), 150 + ((i * 131) % 560));
     await p.waitForTimeout(220);
