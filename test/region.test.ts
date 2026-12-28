@@ -33,13 +33,13 @@ describe('places in view', () => {
 
 describe('live readings', () => {
   const at = { lat: -33.87, lon: 151.2 };
-  /** India's index is left as half the US one, so a mix-up would show. */
-  const rows = (...r: number[][]) => Float64Array.from(r.flatMap((x) => [...x, x[2]! / 2]));
+  /** India's value is half the US one and WHO's double, so a mix-up would show. */
+  const rows = (...r: number[][]) => Float64Array.from(r.flatMap((x) => [...x, x[2]! / 2, x[2]! * 2]));
   const none = { official: null, waqi: null, sensors: [] };
   it('prefers the nearest fresh station, whichever network has it', () => {
     const official = rows([-33.87, 151.35, 80, NOW, 1], [-33.87, 151.24, 40, NOW, 2], [-33.87, 151.2, 5, NOW - 5 * HOUR, 3]);
     expect(official.length % STRIDE).toBe(0);
-    expect(measuredNear(at, { ...none, official }, NOW)).toEqual({ by: 'station', aqi: 40, other: 20, km: 4, at: NOW });
+    expect(measuredNear(at, { ...none, official }, NOW)).toEqual({ by: 'station', aqi: 40, on: { us: 40, in: 20, who: 80 }, km: 4, at: NOW });
     expect(measuredNear(at, { ...none, official, waqi: rows([-33.87, 151.21, 55, NOW, 9]) }, NOW)).toMatchObject({ aqi: 55, uid: 9 });
   });
   it('uses a reading up to 6 hours old, but only when nothing fresher is near', () => {
@@ -181,8 +181,9 @@ describe('region()', () => {
     const s = service(fn);
     const us = await s.region(AUSTRALIA, 3, { ...on, scale: 'us' });
     const india = await s.region(AUSTRALIA, 3, { ...on, scale: 'in' });
+    const who = await s.region(AUSTRALIA, 3, { ...on, scale: 'who' });
     expect(fn).toHaveBeenCalledTimes(1);
-    expect([us.cities[0]!.aqi, india.cities[0]!.aqi]).toEqual([28, 8]);
+    expect([us.cities[0]!.aqi, india.cities[0]!.aqi, who.cities[0]!.aqi]).toEqual([28, 8, 33]);
   });
   it('keeps one network when the other is down, and says which', async () => {
     const s = service(vi.fn(async (url: string) => {

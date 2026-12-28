@@ -1,4 +1,4 @@
-import { bandOf, SCALES, type ScaleId } from '../core/aqi';
+import { adviceFor, bandOf, SCALE_IDS, SCALES, shown, type Indices, type ScaleId } from '../core/aqi';
 import { cleanestStretch } from '../core/plan';
 import type { LatLon, Measured, PointDetail, PollutantKey, StationDetail } from '../core/types';
 import { ago, h, icon, ICONS, link } from './dom';
@@ -10,8 +10,8 @@ export interface DetailState extends LatLon {
   title: string;
   region: string;
   aqi: number | null;
-  /** The same air on the scale not in use. */
-  other?: number | null | undefined;
+  /** The same air on every scale. */
+  on?: Indices | undefined;
   /** When the headline value was measured, epoch ms. */
   at: number | null;
   /** Set when a city shows a nearby reading instead of the model. */
@@ -67,8 +67,8 @@ function meter(label: string, fill: number, value: string, note: string, tick?: 
 const hour = (ms: number, utcOffsetSec: number) => new Intl.DateTimeFormat([], { hour: 'numeric', timeZone: 'UTC' }).format(ms + utcOffsetSec * 1000);
 
 /** When to go out, in one line. Silent when the air is already good. */
-export function planLine(m: PointDetail, aqi: number | null, now = Date.now()): string | null {
-  if (!m.hourly.pm25 || aqi == null || aqi <= 50) return null;
+export function planLine(m: PointDetail, aqi: number | null, clean: number, now = Date.now()): string | null {
+  if (!m.hourly.pm25 || aqi == null || aqi <= clean) return null;
   const s = cleanestStretch(m.hourly.pm25, m.hourly.start, now, m.utcOffsetSec);
   if (!s) return null;
   if (s.ratio > 0.85) return 'No daytime stretch in the next 24 hours looks much cleaner than now.';
@@ -81,10 +81,10 @@ export function planLine(m: PointDetail, aqi: number | null, now = Date.now()): 
 export function detail(s: DetailState, act: DetailActions): { el: HTMLElement; mounted(): void } {
   const scale = SCALES[s.scale];
   const band = s.aqi == null ? null : bandOf(s.aqi, scale);
-  const alt = SCALES[s.scale === 'us' ? 'in' : 'us'];
-  // Only where people meet both numbers; elsewhere India's scale is noise.
-  const both = s.other != null && (s.scale === 'in' || /(^|, )India$|^CPCB$/.test(s.region));
-  const plan = s.model ? planLine(s.model, s.aqi) : null;
+  // India's number only where people meet it; elsewhere it is noise.
+  const indian = /(^|, )India$|^CPCB$/.test(s.region);
+  const others = SCALE_IDS.filter((id) => id !== s.scale && s.on?.[id] != null && (id !== 'in' || indian));
+  const plan = s.model ? planLine(s.model, s.aqi, scale.bands[0]!.max) : null;
   const pm25 = s.sensor?.pm25 ?? s.model?.pollutants.pm25 ?? null;
   const sky = h('canvas', { class: 'sky', 'aria-hidden': 'true' });
   const gap = s.kind !== 'model' && s.aqi != null && s.model?.aqi != null ? s.model.aqi : null;
@@ -104,11 +104,11 @@ export function detail(s: DetailState, act: DetailActions): { el: HTMLElement; m
     h(
       'div',
       { class: 'headline' },
-      h('strong', { style: band ? `background:${band.color};color:${band.ink}` : '' }, s.aqi == null ? '–' : String(Math.round(s.aqi))),
+      h('strong', { style: band ? `background:${band.color};color:${band.ink}` : '' }, s.aqi == null ? '–' : shown(s.aqi, s.scale)),
       h('div', {}, h('h1', {}, s.title), h('p', { class: 'muted' }, [s.region, scale.label, s.near ? sourceLabel(s.near) : SOURCE[s.kind], s.at && s.kind !== 'model' ? ago(s.at) : ''].filter(Boolean).join(' · '))),
     ),
-    band ? h('p', { class: 'advice' }, h('b', {}, `${band.name}. `), band.advice) : !s.loading && h('p', { class: 'advice' }, 'There is no current reading here.'),
-    both && h('p', { class: 'muted' }, `${alt.label} for the same air: ${s.other}, ${bandOf(s.other!, alt).name.toLowerCase()}.`),
+    band ? h('p', { class: 'advice' }, h('b', {}, `${band.name}. `), adviceFor(s.on, s.aqi!, scale)) : !s.loading && h('p', { class: 'advice' }, 'There is no current reading here.'),
+    others.length > 0 && h('p', { class: 'muted same' }, `Same air: ${others.map((id) => `${SCALES[id].label} ${shown(s.on![id]!, id)}`).join(' · ')}`),
     plan && h('p', { class: 'plan' }, plan),
     gap != null && h('p', { class: 'muted' }, `The model puts this area at ${gap}. A street-level reading and a 10–45 km model cell often differ.`),
     h('button', { type: 'button', class: 'button quiet home', 'aria-pressed': String(s.home), onclick: act.toggleHome }, s.home ? 'The app opens here. Undo' : 'Open the app here every time'),
@@ -157,7 +157,7 @@ export function detail(s: DetailState, act: DetailActions): { el: HTMLElement; m
       );
     }
   }
-  if (scale.note) el.append(h('p', { class: 'muted' }, scale.note));
+  el.append(h('p', { class: 'muted' }, scale.note));
   if (s.station?.attributions.length) {
     el.append(h('p', { class: 'muted credits' }, 'Data: ', ...s.station.attributions.flatMap((a, i) => [i ? ', ' : '', link(a.name, a.url)])));
   }

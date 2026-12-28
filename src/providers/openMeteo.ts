@@ -1,4 +1,4 @@
-import { combine, nowcast, NOWCAST_HOURS, pmIndex, type ScaleId } from '../core/aqi';
+import { combine, nowcast, NOWCAST_HOURS, pmIndex, SCALE_IDS, type Indices, type ScaleId } from '../core/aqi';
 import { ApiError } from '../core/errors';
 import { isObj, num, str, type Obj } from '../core/guards';
 import type { HttpClient, GetOptions } from '../core/http';
@@ -22,9 +22,8 @@ const HOUR = 3_600_000;
 export interface AqiMatrix {
   start: number;
   hours: number;
-  values: Int16Array;
-  /** The same hours on India's scale, from particles alone. */
-  india: Int16Array;
+  /** Values per scale. India's and WHO's come from particles alone. */
+  planes: Record<ScaleId, Int16Array>;
   /** False when some batches failed and left holes. */
   complete: boolean;
 }
@@ -39,6 +38,8 @@ const HOURLY = ['pm2_5', 'pm10', ...GASES].join();
 const LEAD = NOWCAST_HOURS - 1;
 
 const seriesOf = (hourly: Obj, field: string): (number | null)[] => (Array.isArray(hourly[field]) ? (hourly[field] as unknown[]).map(num) : []);
+
+const blank = (size: number): AqiMatrix['planes'] => ({ us: new Int16Array(size).fill(-1), in: new Int16Array(size).fill(-1), who: new Int16Array(size).fill(-1) });
 
 function currentAqi(hourly: Obj, scale: ScaleId): (number | null)[] {
   const series = (field: string) => seriesOf(hourly, field);
@@ -60,8 +61,7 @@ const rowsOf = (body: unknown): unknown[] => (Array.isArray(body) ? body : [body
 export function parseAqiMatrix(body: unknown, expected: number): AqiMatrix {
   const rows = rowsOf(body);
   if (rows.length !== expected) throw bad(`expected ${expected} locations, got ${rows.length}`);
-  const values = new Int16Array(expected * HORIZON_HOURS).fill(-1);
-  const india = values.slice();
+  const planes = blank(expected * HORIZON_HOURS);
   let start = 0;
   rows.forEach((row, r) => {
     const hourly = isObj(row) ? row.hourly : null;
@@ -70,13 +70,13 @@ export function parseAqiMatrix(body: unknown, expected: number): AqiMatrix {
     if (t0 == null) return;
     start ||= t0 * 1000;
     if (t0 * 1000 !== start) throw bad('locations are on different time axes');
-    for (const [out, scale] of [[values, 'us'], [india, 'in']] as const) {
+    for (const scale of SCALE_IDS) {
       const aqi = currentAqi(hourly, scale);
-      for (let h = 0; h < HORIZON_HOURS; h++) out[r * HORIZON_HOURS + h] = Math.round(aqi[h] ?? -1);
+      for (let h = 0; h < HORIZON_HOURS; h++) planes[scale][r * HORIZON_HOURS + h] = Math.round(aqi[h] ?? -1);
     }
   });
   if (!start) throw bad('no hourly data');
-  return { start, hours: HORIZON_HOURS, values, india, complete: true };
+  return { start, hours: HORIZON_HOURS, planes, complete: true };
 }
 
 /** Column for `now`, or -1 once the forecast horizon has passed. */
@@ -105,20 +105,17 @@ export async function fetchAqiMatrix(http: HttpClient, at: readonly LatLon[], o:
   if (!good.length) throw (settled[0] as PromiseRejectedResult | undefined)?.reason ?? bad('nothing requested');
   // Chunks can straddle the top of the hour. Align them all on the latest start.
   const start = Math.max(...good.map((g) => g.start));
-  const values = new Int16Array(at.length * HORIZON_HOURS).fill(-1);
-  const india = values.slice();
+  const planes = blank(at.length * HORIZON_HOURS);
   settled.forEach((s, ci) => {
     if (s.status !== 'fulfilled') return;
     const shift = (start - s.value.start) / HOUR;
     const n = chunks[ci]!.length;
     for (let r = 0; r < n; r++)
       for (let h = shift; h < HORIZON_HOURS; h++) {
-        const to = (ci * CHUNK + r) * HORIZON_HOURS + h - shift;
-        values[to] = s.value.values[r * HORIZON_HOURS + h]!;
-        india[to] = s.value.india[r * HORIZON_HOURS + h]!;
+        for (const id of SCALE_IDS) planes[id][(ci * CHUNK + r) * HORIZON_HOURS + h - shift] = s.value.planes[id][r * HORIZON_HOURS + h]!;
       }
   });
-  return { start, hours: HORIZON_HOURS, values, india, complete: good.length === chunks.length };
+  return { start, hours: HORIZON_HOURS, planes, complete: good.length === chunks.length };
 }
 
 const POLLUTANT_FIELDS: Record<PollutantKey, string> = {
@@ -144,10 +141,15 @@ export function parsePoint(body: unknown, at: LatLon, scale: ScaleId = 'us'): Po
     if (v != null) pollutants[key] = v;
   }
   const now = Math.floor((at0 - start) / HOUR);
+  const on: Indices = {};
+  for (const id of SCALE_IDS) {
+    const v = currentAqi(row.hourly, id)[now];
+    if (v != null) on[id] = Math.round(v);
+  }
   return {
     ...at,
     aqi: aqi[now] ?? null,
-    other: currentAqi(row.hourly, scale === 'us' ? 'in' : 'us')[now] ?? null,
+    on,
     at: at0,
     utcOffsetSec: num(row.utc_offset_seconds) ?? 0,
     pollutants,

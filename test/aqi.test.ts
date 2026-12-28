@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bandIndex, bandRange, combine, nowcast, pm10ToAqi, pm10ToIndia, pm25ToAqi, pm25ToIndia, pmIndex, SCALES } from '../src/core/aqi';
+import { adviceFor, bandIndex, bandRange, combine, nowcast, pm10ToAqi, pm10ToIndia, pm25ToAqi, pm25ToIndia, pmIndex, SCALES, pmIndices, shown } from '../src/core/aqi';
 
 describe('PM to US EPA AQI (2024 breakpoints)', () => {
   it.each([[0, 0], [9.0, 50], [9.1, 51], [35.4, 100], [35.5, 101], [55.4, 150], [55.5, 151], [125.4, 200], [125.5, 201], [225.4, 300], [225.5, 301], [325.4, 500], [900, 500]])(
@@ -44,6 +44,26 @@ describe("India's CPCB scale", () => {
     expect(pmIndex('in', null, null)).toBeNull();
   });
   it('labels its own bands', () => expect(SCALES.in.bands.map((_, i) => bandRange(i, SCALES.in))).toEqual(['0–50', '51–100', '101–200', '201–300', '301–400', '401+']));
+});
+
+describe('the WHO scale', () => {
+  it.each([[15, null, 100], [30, null, 200], [107, null, 713], [0, null, 0], [5, 90, 200], [null, 45, 100], [5000, null, 999]])('PM2.5 %s and PM10 %s give %d', (pm25, pm10, v) => expect(pmIndex('who', pm25, pm10)).toBe(v));
+  it('needs a reading', () => expect(pmIndex('who', null, null)).toBeNull());
+  it('ends its bands at the WHO interim targets', () => expect([15, 25, 37.5, 50, 75, 76].map((c) => bandIndex(pmIndex('who', c, null)!, SCALES.who))).toEqual([0, 1, 2, 3, 4, 5]));
+});
+
+it('never softens the advice when switching to the WHO scale', () => {
+  for (let c = 0; c < 400; c += 5) {
+    const on = pmIndices(c, null);
+    expect(adviceFor(on, on.who, SCALES.who)).toBe(adviceFor(on, on.us, SCALES.us));
+  }
+  expect([shown(999, 'who'), shown(713, 'who'), shown(500, 'us')]).toEqual(['999+', '713', '500']);
+});
+
+it('means "at the official daily limit" by 100 on every scale', () => {
+  expect(pmIndex('us', 35.4, null)).toBe(100);
+  expect(pmIndex('in', 60, null)).toBe(100);
+  expect(pmIndex('who', 15, null)).toBe(100);
 });
 
 describe('NowCast', () => {

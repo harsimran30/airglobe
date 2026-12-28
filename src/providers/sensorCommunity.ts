@@ -1,4 +1,4 @@
-import { pmIndex } from '../core/aqi';
+import { pmIndices } from '../core/aqi';
 import { ApiError } from '../core/errors';
 import type { GroundPoint } from '../core/ground';
 import { isObj, num, str, validLatLon } from '../core/guards';
@@ -57,8 +57,7 @@ export function parseSensors(body: unknown): GroundPoint[] {
     id,
     lat: r.lat,
     lon: r.lon,
-    aqi: pmIndex('us', r.pm25, r.pm10)!,
-    india: pmIndex('in', r.pm25, r.pm10)!,
+    on: pmIndices(r.pm25, r.pm10),
     t: r.t,
     pm25: r.pm25,
     pm10: r.pm10,

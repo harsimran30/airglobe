@@ -136,7 +136,7 @@ await step('India shows live monitors with no token', async () => {
   await until(page, () => /Official station/.test(document.querySelector('.headline')?.textContent ?? ''));
   await page.waitForTimeout(2500);
   await shot(page, '12-delhi');
-  assert.match(await page.locator('.detail').innerText(), /India AQI for the same air: \d+, /);
+  assert.match(await page.locator('.detail').innerText(), /Same air: India AQI \d+ · WHO scale \d+\+?/);
   await page.click('.hero .round:not(.star, .share)');
   return (await page.locator('.overview .muted').first().innerText()).slice(0, 60);
 });
@@ -237,6 +237,18 @@ await step("starts on India's scale in India, and switches without new requests"
   await until(q, () => /^India: unhealthy air/.test(document.querySelector('h1').textContent));
   assert.equal(calls.air, before);
   const us = await h1(q);
+  await q.click('.pick button:nth-child(2)');
+  await until(q, () => /^India: poor air/.test(document.querySelector('h1').textContent));
+  await q.click('.pick button:nth-child(3)');
+  await until(q, () => /^India: air above the WHO guideline in/.test(document.querySelector('h1').textContent));
+  assert.equal(calls.air, before);
+  await q.waitForTimeout(800);
+  await shot(q, '16-who');
+  await q.locator('.row').first().click();
+  await until(q, () => /Same air: US AQI \d+ · India AQI \d+/.test(document.querySelector('.detail')?.textContent ?? '') && document.querySelector('.bars'));
+  await q.waitForTimeout(1200);
+  await shot(q, '17-who-detail');
+  await q.click('.hero .round:not(.star, .share)');
   await q.click('.pick button:nth-child(2)');
   await until(q, () => /^India: poor air/.test(document.querySelector('h1').textContent));
   await q.click('.chips button:nth-child(3)');

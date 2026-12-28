@@ -1,6 +1,6 @@
 import cityRows from '../data/cities.json';
 import placesText from '../data/places.txt?raw';
-import type { ScaleId } from '../core/aqi';
+import { SCALE_IDS, type ScaleId } from '../core/aqi';
 import { ApiError } from '../core/errors';
 import { packRows, toLayer, type GroundPoint } from '../core/ground';
 import { HttpClient } from '../core/http';
@@ -14,7 +14,7 @@ import { fetchSensors, SENSOR_LIMITS } from '../providers/sensorCommunity';
 import { fetchStation, fetchStations, WAQI_LIMITS } from '../providers/waqi';
 
 const HOUR = 3_600_000;
-const MATRIX_KEY = `cities:v3:${cityRows.length}`;
+const MATRIX_KEY = `cities:v4:${cityRows.length}`;
 /** Refetch after this long even though the horizon is 13 h, to pick up new model runs. */
 /** Degrees. The model's finest cell is 0.1°. */
 const SAME_CELL = 0.05;
@@ -31,11 +31,15 @@ export interface Store {
 }
 
 const isMatrix = (v: unknown): v is AqiMatrix =>
-  typeof v === 'object' && v !== null && [(v as AqiMatrix).values, (v as AqiMatrix).india].every((a) => a instanceof Int16Array && a.length === cityRows.length * (v as AqiMatrix).hours);
+  typeof v === 'object' && v !== null && SCALE_IDS.map((id) => (v as AqiMatrix).planes?.[id]).every((a) => a instanceof Int16Array && a.length === cityRows.length * (v as AqiMatrix).hours);
 
 /** One place's 13-hour forecast. */
-type Row = Pick<AqiMatrix, 'start' | 'hours' | 'values' | 'india'>;
-const plane = (m: Row, scale: ScaleId): Int16Array => (scale === 'us' ? m.values : m.india);
+type Row = Pick<AqiMatrix, 'start' | 'hours' | 'planes'>;
+/** The hours of one place, on every scale. */
+const rowOf = (m: Row, i: number): Row => {
+  const cut = (id: ScaleId) => m.planes[id].slice(i * m.hours, (i + 1) * m.hours);
+  return { start: m.start, hours: m.hours, planes: { us: cut('us'), in: cut('in'), who: cut('who') } };
+};
 
 const isAborted = (s: AbortSignal | undefined) => s?.aborted ?? false;
 
@@ -75,7 +79,7 @@ export class DataService {
     const cities: CityAqi[] = [];
     cityRows.forEach((row, id) => {
       const [name, cc, lat, lon] = row as [string, string, number, number];
-      const aqi = plane(m, scale)[id * m.hours + h]!;
+      const aqi = m.planes[scale][id * m.hours + h]!;
       if (aqi >= 0) cities.push({ id, name, cc, lat, lon, aqi });
     });
     return { cities, at: m.start + h * HOUR, missing: cityRows.length - cities.length };
@@ -87,7 +91,7 @@ export class DataService {
     const [m] = await Promise.all([fetchAqiMatrix(this.#air, places, { priority: 1, ...(signal && { signal }) }), this.#loadOpenAq().catch(() => null)]);
     const h = matrixHour(m, Date.now());
     return places.map((p, i) => {
-      const v = h < 0 ? -1 : plane(m, scale)[i * m.hours + h]!;
+      const v = h < 0 ? -1 : m.planes[scale][i * m.hours + h]!;
       return measuredNear(p, this.#live(), Date.now(), scale)?.aqi ?? (v < 0 ? null : v);
     });
   }
@@ -125,9 +129,8 @@ export class DataService {
       try {
         const m = await fetchAqiMatrix(this.#air, wanted, { priority: 1, ...(signal && { signal }) });
         wanted.forEach((p, i) => {
-          const cut = (a: Int16Array) => a.slice(i * m.hours, (i + 1) * m.hours);
-          const row = { start: m.start, hours: m.hours, values: cut(m.values), india: cut(m.india) };
-          if (row.values[0]! < 0) return;
+          const row = rowOf(m, i);
+          if (row.planes.us[0]! < 0) return;
           rows.set(p.id, row);
           this.#regionRows.set(String(p.id), row);
         });
@@ -139,9 +142,9 @@ export class DataService {
     for (const p of picked) {
       const reading = live.get(p.id);
       const row = rows.get(p.id);
-      const modelled = row ? plane(row, scale)[Math.max(0, matrixHour(row, now))]! : -1;
+      const modelled = row ? row.planes[scale][Math.max(0, matrixHour(row, now))]! : -1;
       if (reading) {
-        const { aqi, other: _, ...measured } = reading;
+        const { aqi, on: _, ...measured } = reading;
         cities.push({ ...p, aqi, measured });
       } else if (modelled >= 0) cities.push({ ...p, aqi: modelled });
     }
@@ -212,8 +215,7 @@ export class DataService {
     const m = this.#matrix;
     if (!m) return undefined;
     const i = cityRows.findIndex((r) => Math.abs((r[2] as number) - p.lat) < SAME_CELL && Math.abs((r[3] as number) - p.lon) < SAME_CELL);
-    const cut = (a: Int16Array) => a.subarray(i * m.hours, (i + 1) * m.hours);
-    return i < 0 || m.values[i * m.hours]! < 0 ? undefined : { start: m.start, hours: m.hours, values: cut(m.values), india: cut(m.india) };
+    return i < 0 || m.planes.us[i * m.hours]! < 0 ? undefined : rowOf(m, i);
   }
 
   #live(): LiveRows {

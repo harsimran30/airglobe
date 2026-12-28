@@ -1,5 +1,5 @@
 import { MAX_AGE_MS } from '../core/measured';
-import { pmIndex } from '../core/aqi';
+import { pmIndices } from '../core/aqi';
 import { ApiError } from '../core/errors';
 import type { GroundPoint } from '../core/ground';
 import { isObj, num, str, validLatLon } from '../core/guards';
@@ -50,11 +50,10 @@ export function parseOpenAq(pages: Record<Pollutant, unknown[]>, now = Date.now(
       if (id == null || value == null || value < 0 || value >= LIMIT[key] || !validLatLon(lat, lon) || isIndoor(instrument)) continue;
       if (!(now - t <= MAX_AGE_MS) || t - now > MAX_AHEAD_MS) continue;
       if (value === 0 && !official) continue; // a dead low-cost sensor; official monitors do round to 0
-      const p = byId.get(id) ?? { id, lat: lat!, lon: lon!, aqi: 0, india: 0, t, pm25: null, pm10: null, official, name: str(a.location) || 'Unnamed monitor', network: str(a.provider_name) || 'OpenAQ' };
+      const p = byId.get(id) ?? { id, lat: lat!, lon: lon!, on: { us: 0, in: 0, who: 0 }, t, pm25: null, pm10: null, official, name: str(a.location) || 'Unnamed monitor', network: str(a.provider_name) || 'OpenAQ' };
       p[key] = value;
       p.t = Math.min(p.t, t); // never claim to be fresher than the older half
-      p.aqi = pmIndex('us', p.pm25, p.pm10) ?? 0;
-      p.india = pmIndex('in', p.pm25, p.pm10) ?? 0;
+      p.on = pmIndices(p.pm25, p.pm10);
       byId.set(id, p);
     }
   }

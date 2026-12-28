@@ -1,9 +1,9 @@
-import type { ScaleId } from './aqi';
+import { SCALE_IDS, type Indices, type ScaleId } from './aqi';
 import type { LatLon, Nearby } from './types';
 
-/** Flat readings kept in the worker: [lat, lon, US AQI, epoch ms, id, India AQI] per row. India is NaN for sources that only publish the US index. */
-export const STRIDE = 6;
-const COLUMN: Record<ScaleId, number> = { us: 2, in: 5 };
+/** Flat readings kept in the worker: [lat, lon, US, epoch ms, id, India, WHO] per row. The last two are NaN for sources that only publish the US index. */
+export const STRIDE = 7;
+const COLUMN: Record<ScaleId, number> = { us: 2, in: 5, who: 6 };
 const STATION_KM = 20;
 const SENSOR_KM = 10;
 /** Cheap sensors drift one by one, so a town needs three that can outvote a bad one. */
@@ -14,7 +14,7 @@ const KM_PER_DEG = 111.2;
 /** Air changes with time as well as place: a reading an hour older has to be this much closer to win. */
 const KM_PER_HOUR = 4;
 
-function within(rows: Float64Array, at: LatLon, km: number, now: number, scale: ScaleId): { aqi: number; other: number; km: number; at: number; id: number }[] {
+function within(rows: Float64Array, at: LatLon, km: number, now: number, scale: ScaleId): { aqi: number; row: number; rows: Float64Array; km: number; at: number; id: number }[] {
   const found = [];
   const k = Math.cos((at.lat * Math.PI) / 180);
   const dLat = km / KM_PER_DEG;
@@ -24,13 +24,14 @@ function within(rows: Float64Array, at: LatLon, km: number, now: number, scale: 
     const span = Math.abs(rows[r + 1]! - at.lon);
     const d = Math.hypot(y, Math.min(span, 360 - span) * k) * KM_PER_DEG;
     const aqi = rows[r + COLUMN[scale]]!;
-    if (d <= km && aqi >= 0) found.push({ aqi, other: rows[r + COLUMN[scale === 'us' ? 'in' : 'us']]!, km: d, at: rows[r + 3]!, id: rows[r + 4]! });
+    if (d <= km && aqi >= 0) found.push({ aqi, row: r, rows, km: d, at: rows[r + 3]!, id: rows[r + 4]! });
   }
   return found;
 }
 
-/** WAQI rows carry no concentrations, so they have no value on India's scale. */
-const known = (other: number) => (other >= 0 ? { other } : {});
+/** WAQI rows carry no concentrations, so they only have a US value. */
+const onAll = ({ rows, row }: { rows: Float64Array; row: number }): Indices =>
+  Object.fromEntries(SCALE_IDS.map((id) => [id, rows[row + COLUMN[id]]!] as const).filter(([, v]) => v >= 0));
 
 export interface LiveRows {
   /** Government monitors from OpenAQ. */
@@ -47,9 +48,9 @@ export function measuredNear(at: LatLon, live: LiveRows, now = Date.now(), scale
   const official = nearest(live.official);
   const waqi = nearest(live.waqi);
   const station = official && waqi ? (cost(waqi) < cost(official) ? waqi : official) : (official ?? waqi);
-  if (station) return { by: 'station', aqi: station.aqi, ...known(station.other), km: Math.round(station.km), at: station.at, ...(station === waqi && { uid: station.id }) };
+  if (station) return { by: 'station', aqi: station.aqi, on: onAll(station), km: Math.round(station.km), at: station.at, ...(station === waqi && { uid: station.id }) };
   const group = live.sensors.flatMap((rows) => (rows ? within(rows, at, SENSOR_KM, now, scale) : [])).sort((a, b) => a.aqi - b.aqi);
   if (group.length < SENSOR_QUORUM) return null;
   const median = group[group.length >> 1]!;
-  return { by: 'sensors', aqi: median.aqi, ...known(median.other), count: group.length, at: Math.max(...group.map((g) => g.at)) };
+  return { by: 'sensors', aqi: median.aqi, on: onAll(median), count: group.length, at: Math.max(...group.map((g) => g.at)) };
 }

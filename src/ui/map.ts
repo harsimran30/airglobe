@@ -142,7 +142,7 @@ class MapView {
     this.#shown = key;
     await this.#source('cities').setData({
       type: 'FeatureCollection',
-      features: cities.map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon, c.lat] }, properties: { i: c.id, a: c.aqi, b: c.aqi, ...(c.measured && { m: 1 }) } })),
+      features: cities.map((c) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lon, c.lat] }, properties: { i: c.id, a: c.aqi, b: c.aqi, w: c.aqi, ...(c.measured && { m: 1 }) } })),
     });
   }
 

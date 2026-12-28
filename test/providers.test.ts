@@ -25,8 +25,8 @@ describe('Open-Meteo', () => {
   };
 
   it('accepts one location (object) and several (array)', () => {
-    expect(parseAqiMatrix(loc(10), 1).values[0]).toBe(10);
-    expect(parseAqiMatrix([loc(10), loc(50)], 2).values[HORIZON_HOURS]).toBe(50);
+    expect(parseAqiMatrix(loc(10), 1).planes.us[0]).toBe(10);
+    expect(parseAqiMatrix([loc(10), loc(50)], 2).planes.us[HORIZON_HOURS]).toBe(50);
   });
   it('rejects a short answer instead of shifting values onto the wrong cities', () => {
     expect(() => parseAqiMatrix([loc(1)], 2)).toThrow(/expected 2/);
@@ -35,7 +35,7 @@ describe('Open-Meteo', () => {
     const l = loc(10);
     l.hourly.us_aqi_ozone.fill(null);
     l.hourly.pm2_5.fill(null);
-    expect(parseAqiMatrix(l, 1).values[3]).toBe(-1);
+    expect(parseAqiMatrix(l, 1).planes.us[3]).toBe(-1);
   });
   it('knows which hour is current and when the forecast has run out', () => {
     const m = { start: T * 1000, hours: 13 };
@@ -56,10 +56,10 @@ describe('Open-Meteo', () => {
     const m = await fetchAqiMatrix(new HttpClient('t', { maxConcurrent: 1, capacity: 999, refillPerSec: 9 }, fn as any), places);
     expect(m.complete).toBe(false);
     expect(m.start).toBe(T * 1000);
-    expect(m.values[0]).toBe(101); // shifted one hour
-    expect(m.values[HORIZON_HOURS - 1]).toBe(-1); // hour it never had
-    expect(m.values[CHUNK * HORIZON_HOURS]).toBe(-1);
-    expect(m.values[CHUNK * 2 * HORIZON_HOURS]).toBe(7);
+    expect(m.planes.us[0]).toBe(101); // shifted one hour
+    expect(m.planes.us[HORIZON_HOURS - 1]).toBe(-1); // hour it never had
+    expect(m.planes.us[CHUNK * HORIZON_HOURS]).toBe(-1);
+    expect(m.planes.us[CHUNK * 2 * HORIZON_HOURS]).toBe(7);
   });
   it('parses a point and tolerates missing pollutants', () => {
     const l = loc(60);
@@ -69,7 +69,7 @@ describe('Open-Meteo', () => {
   });
   it('reacts to a smoke plume hours before their 24-hour index does (Sydney, captured live)', () => {
     const h = sydneyRaw.hourly;
-    const now = parseAqiMatrix(sydney, 1).values;
+    const now = parseAqiMatrix(sydney, 1).planes.us;
     expect(sydneyRaw.hourly.us_aqi[24]).toBe(45);
     expect(now[0]).toBeGreaterThan(75);
     const peak = [...now].indexOf(Math.max(...now));
@@ -143,13 +143,13 @@ describe('OpenAQ feed', () => {
   const pm25 = (...rows: unknown[]) => parseOpenAq({ pm25: rows, pm10: [] }, NOW);
 
   it('reads an Indian government monitor (values captured live)', () => {
-    expect(pm25(f(1, 234))[0]).toMatchObject({ pm25: 234, aqi: 318, official: true, network: 'CPCB', lat: 28.64, lon: 77.15, t: Date.UTC(2026, 11, 27, 5, 45) });
+    expect(pm25(f(1, 234))[0]).toMatchObject({ pm25: 234, on: { us: 318, in: 388, who: 999 }, official: true, network: 'CPCB', lat: 28.64, lon: 77.15, t: Date.UTC(2026, 11, 27, 5, 45) });
   });
   it('joins PM10 to the same station and uses the worse index', () => {
     const [p, ...rest] = parseOpenAq({ pm25: [f(1, 5)], pm10: [f(1, 300, { lastUpdated: '2026-12-27T04:45:00Z' })] }, NOW);
     expect(rest).toHaveLength(0);
     expect(p).toMatchObject({ pm25: 5, pm10: 300, t: Date.UTC(2026, 11, 27, 4, 45) });
-    expect(p!.aqi).toBeGreaterThan(150);
+    expect(p!.on.us).toBeGreaterThan(150);
   });
   it('drops stale, future, negative and error-code readings', () => {
     const bad = [f(1, 5, { lastUpdated: '2026-12-26T05:45:00Z' }), f(2, 5, { lastUpdated: '2026-12-27T12:00:00Z' }), f(3, -4), f(4, 985), f(5, null), f(6, 5, { lastUpdated: null }), null, {}];

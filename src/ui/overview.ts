@@ -1,4 +1,4 @@
-import { bandIndex, bandOf, bandRange, SCALES, type Scale, type ScaleId } from '../core/aqi';
+import { bandIndex, bandOf, bandRange, SCALES, shown, type Scale, type ScaleId } from '../core/aqi';
 import type { CitiesResult, CityAqi, LatLon, RegionResult } from '../core/types';
 import { sourceLabel } from './detail';
 import { ago, countryName, h } from './dom';
@@ -57,7 +57,7 @@ const row = (name: string, region: string, aqi: number | null | undefined, scale
       'button',
       { type: 'button', class: 'row', onclick: open },
       h('span', {}, name, h('small', {}, region)),
-      aqi == null ? h('em', {}, '–') : h('em', { style: `background:${bandOf(aqi, scale).color};color:${bandOf(aqi, scale).ink}` }, String(aqi)),
+      aqi == null ? h('em', {}, '–') : h('em', { style: `background:${bandOf(aqi, scale).color};color:${bandOf(aqi, scale).ink}` }, shown(aqi, scale.id)),
     ),
   );
 
@@ -100,7 +100,7 @@ export function overview(s: OverviewState, act: OverviewActions): HTMLElement {
   return h(
     'section',
     { class: 'overview' },
-    h('h1', {}, zoomed ? `${country ?? 'In view'}: ${scale.bad} air in ${bad} of ${cities.length} places` : `${scale.bad === 'poor' ? 'Poor' : 'Unhealthy'} air in ${bad} of ${cities.length} cities`),
+    h('h1', {}, zoomed ? `${country ?? 'In view'}: ${scale.bad} in ${bad} of ${cities.length} places` : `${scale.bad[0]!.toUpperCase()}${scale.bad.slice(1)} in ${bad} of ${cities.length} cities`),
     h('p', { class: 'muted' }, zoomed ? `${scale.label} above ${scale.limit}. ${live} measured, ${cities.length - live} modelled. ${snapshot ? `${when}. ` : ''}Zoom in for smaller towns.` : `${scale.label} above ${scale.limit}. ${when}.`),
     zoomed && !snapshot && s.checked && h('p', { class: 'muted' }, `Live readings checked at ${clock(s.checked.at)}, newest from ${clock(s.checked.newest)}. Checks again every 5 minutes.`),
     h('p', { class: 'muted nomap-note' }, 'This browser can’t draw the map (WebGL2 is off). Lists, search and details still work.'),
@@ -128,7 +128,7 @@ export function overview(s: OverviewState, act: OverviewActions): HTMLElement {
       { class: 'pick', role: 'group', 'aria-label': 'AQI scale' },
       ...Object.values(SCALES).map((x) => h('button', { type: 'button', 'aria-pressed': String(x === scale), onclick: () => act.scale(x.id) }, x.label)),
     ),
-    scale.note && h('p', { class: 'muted note' }, scale.note),
+    h('p', { class: 'muted note' }, scale.note),
     zoomed && s.canAddStations && !snapshot && s.checked && live < cities.length * 0.2 && h('button', { type: 'button', class: 'button wide', onclick: act.addStations }, 'Few live readings here. Add WAQI stations'),
     h(
       'div',

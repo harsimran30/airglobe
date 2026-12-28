@@ -68,10 +68,9 @@ export function countryBox({ name, ...at }: LatLon & { name: string }): [number,
   return best;
 }
 
-/** A point's AQI, or the mean AQI of a cluster. `a` holds the US index and `b` India's. */
+/** A point's AQI, or the mean AQI of a cluster. See `prop` in SCALES. */
 const value = (s: Scale): ExpressionSpecification => {
-  const key = s.id === 'us' ? 'a' : 'b';
-  return ['case', ['has', 'point_count'], ['/', ['get', `sum_${key}`], ['get', 'point_count']], ['get', key]];
+  return ['case', ['has', 'point_count'], ['/', ['get', `sum_${s.prop}`], ['get', 'point_count']], ['get', s.prop]];
 };
 
 const byBand = (pick: 'color' | 'ink', s: Scale): ExpressionSpecification =>
@@ -83,7 +82,7 @@ export const bandFilter = (band: number | null, s: Scale): ExpressionSpecificati
 /** The parts of a data layer that depend on the scale: [layer suffix, paint or layout, property, value]. */
 export const scaled = (s: Scale): [part: string, kind: 'paint' | 'layout', prop: any, value: any][] => [
   ['dot', 'paint', 'circle-color', byBand('color', s)],
-  ['dot', 'layout', 'circle-sort-key', ['coalesce', ['get', s.id === 'us' ? 'a' : 'b'], 0]],
+  ['dot', 'layout', 'circle-sort-key', ['coalesce', ['get', s.prop], 0]],
   ['num', 'paint', 'text-color', byBand('ink', s)],
   ['num', 'layout', 'text-field', ['to-string', ['round', value(s)]]],
 ];
@@ -96,7 +95,7 @@ export const DATA_LAYERS: Record<LayerId, string[]> = {
 };
 
 const empty = { type: 'FeatureCollection' as const, features: [] };
-const clustered = { type: 'geojson' as const, data: empty, cluster: true, clusterRadius: 38, clusterMaxZoom: 11, clusterProperties: { sum_a: ['+', ['get', 'a']], sum_b: ['+', ['coalesce', ['get', 'b'], 0]] } };
+const clustered = { type: 'geojson' as const, data: empty, cluster: true, clusterRadius: 38, clusterMaxZoom: 11, clusterProperties: { sum_a: ['+', ['get', 'a']], sum_b: ['+', ['coalesce', ['get', 'b'], 0]], sum_w: ['+', ['coalesce', ['get', 'w'], 0]] } };
 
 function points(id: LayerId, minzoom: number, numbersFrom: number, stroke: string, scale: Scale): LayerSpecification[] {
   const clusterSize: ExpressionSpecification = ['step', ['coalesce', ['get', 'point_count'], 1], 0, 2, 3, 25, 6, 200, 10];
@@ -106,7 +105,7 @@ function points(id: LayerId, minzoom: number, numbersFrom: number, stroke: strin
       type: 'circle',
       source: id,
       minzoom,
-      layout: { 'circle-sort-key': ['coalesce', ['get', scale.id === 'us' ? 'a' : 'b'], 0] },
+      layout: { 'circle-sort-key': ['coalesce', ['get', scale.prop], 0] },
       paint: {
         'circle-color': byBand('color', scale),
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 3.5, 2, 5.5, REGION_MIN_ZOOM, ['+', 9, clusterSize], 4, ['+', 11, clusterSize], 10, ['+', 13, clusterSize]],

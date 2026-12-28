@@ -64,9 +64,10 @@ Readings older than 6 hours are ignored. Measured places have a white ring.
 
 ## AQI method
 
-Two scales, switched in the panel. They are different official formulas, so the same air gets different numbers: 55 µg/m³ of PM2.5 is 149 on the US scale and 92 on India's. The map uses one at a time so places stay comparable, and places in India show both. The app starts on India's in the Indian time zone and on the US one elsewhere.
+Three scales, switched in the panel. The same air gets different numbers on each, so the map uses one at a time and a place's page lists the others. On all three, 100 is the official daily limit; for PM2.5 that is about 35 µg/m³ in the US, 60 in India and 15 for the WHO. The app starts on India's scale in the Indian time zone and on the US one elsewhere.
 
 - **US AQI:** EPA breakpoints from 2024.
+- **WHO scale:** the level as a percentage of WHO's 24-hour guideline for PM2.5 (15 µg/m³) or PM10 (45), whichever is worse, up to 999. It is the only one that means the same in every country, but it is this app's own presentation: WHO publishes the guideline, not an index. It compares the current hour with a 24-hour guideline. WHO has no advice per level, so the advice is the EPA's for the same air.
 - **India AQI:** CPCB breakpoints for PM2.5 and PM10, applied to the current hour. This will not equal CPCB's published AQI, which averages 24 hours and covers up to eight pollutants. CPCB leaves "Severe" open-ended; here it reaches 500 at 380 µg/m³ PM2.5 or 510 µg/m³ PM10. WAQI is off on this scale, because it publishes US index values without concentrations.
 
 

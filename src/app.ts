@@ -371,7 +371,7 @@ export class App {
 
   #pick(hit: Hit): void {
     const p = hit.props;
-    if (hit.layer === 'sensors') return this.#open({ ...hit.at, kind: p.m ? 'station' : 'sensor', title: p.n || `Sensor ${p.i}`, region: p.p || coords(hit.at), aqi: this.#view.scale === 'us' ? p.a : p.b, other: this.#view.scale === 'us' ? p.b : p.a, at: p.t, sensor: { id: p.i, pm25: p.f ?? null, pm10: p.c ?? null } });
+    if (hit.layer === 'sensors') return this.#open({ ...hit.at, kind: p.m ? 'station' : 'sensor', title: p.n || `Sensor ${p.i}`, region: p.p || coords(hit.at), aqi: p[this.#scale.prop], on: { us: p.a, in: p.b, who: p.w }, at: p.t, sensor: { id: p.i, pm25: p.f ?? null, pm10: p.c ?? null } });
     if (hit.layer === 'stations') return this.#open({ ...hit.at, kind: 'station', title: p.n || 'Station', region: '', aqi: p.a, at: p.t || null }, { uid: p.i });
     const city = hit.layer === 'cities' ? this.#shown.find((c) => c.id === p.i) : undefined;
     if (city) this.#openPlace({ ...city, region: countryName(city.cc) });
@@ -439,7 +439,7 @@ export class App {
       errors.push(message(e));
       update(() => ({ errors: [...errors] }));
     };
-    const jobs = [this.data.call('point', [at, scale], ctl.signal).then((model) => update((d) => ({ model, ...(d.kind === 'model' && { aqi: model.aqi, other: model.other, at: model.at }) })), fail)];
+    const jobs = [this.data.call('point', [at, scale], ctl.signal).then((model) => update((d) => ({ model, ...(d.kind === 'model' && { aqi: model.aqi, on: model.on, at: model.at }) })), fail)];
     if (uid != null) {
       jobs.push(this.data.call('station', [uid, this.#token], ctl.signal).then((station) => update((d) => ({ station, title: d.near ? d.title : station.name, aqi: station.aqi ?? d.aqi, at: station.at ?? d.at })), fail));
     } else if (!base.sensor) {
@@ -448,9 +448,9 @@ export class App {
           if (unnamed && town && !ctl.signal.aborted) this.#setHash(toHash({ ...at, name: `Near ${town.name}`, region: countryName(town.cc) }));
           update((d) => {
             const name = unnamed && town ? { title: `Near ${town.name}`, region: countryName(town.cc) } : {};
-            if (!live) return { ...name, near: undefined, kind: 'model' as const, ...(d.kind !== 'model' && { aqi: d.model?.aqi ?? null, other: d.model?.other, at: d.model?.at ?? null }) };
-            const { aqi, other, ...near } = live;
-            return { ...name, near, aqi, other, at: near.at, kind: near.by };
+            if (!live) return { ...name, near: undefined, kind: 'model' as const, ...(d.kind !== 'model' && { aqi: d.model?.aqi ?? null, on: d.model?.on, at: d.model?.at ?? null }) };
+            const { aqi, on, ...near } = live;
+            return { ...name, near, aqi, on, at: near.at, kind: near.by };
           });
         }, fail),
       );

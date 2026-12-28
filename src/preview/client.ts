@@ -1,5 +1,5 @@
 import type { DataSource } from '../app';
-import { pm25ToAqi, pmIndex, type ScaleId } from '../core/aqi';
+import { pm25ToAqi, pmIndex, pmIndices, type ScaleId } from '../core/aqi';
 import { toLayer } from '../core/ground';
 import cityRows from '../data/cities.json';
 import { ApiError } from '../core/errors';
@@ -23,7 +23,7 @@ const everywhere: CityAqi[] = [
   ...monitors.filter((m, i) => !monitors.slice(0, i).some((o) => Math.abs(o.lat - m.lat) < 0.6 && Math.abs(o.lon - m.lon) < 0.6)).map(({ pm25: _, ...m }): CityAqi => ({ ...m, measured: { by: 'station', km: 0, at: frozen.monitorsAt } })),
   ...australia.map(({ pm25: _, pm10: __, ...c }) => c), ...cities.filter((c) => !australia.some((a) => near(a, c)) && !monitors.some((m) => near(m, c)))];
 
-const pointUs = (p: LatLon): PointDetail => {
+const pointUs = (p: LatLon): Omit<PointDetail, 'on'> => {
     const id = cities.findIndex((c) => near(c, p));
     const town = australia.find((a) => near(a, p));
     if (id < 0 && town) return { ...p, aqi: town.aqi, at, utcOffsetSec: 36_000, pollutants: { pm25: town.pm25, pm10: town.pm10 }, hourly: { start: at, aqi: [] } };
@@ -34,7 +34,7 @@ const pointUs = (p: LatLon): PointDetail => {
     return { ...p, aqi, at, utcOffsetSec: offset * 60, pollutants: { pm25, pm10, no2, o3, so2, co }, hourly: { start: at - 24 * 3_600_000, aqi: hourly ?? [] } };
   };
 
-/** The sample holds US index values, so India's are worked out from its PM readings. */
+/** The sample holds US index values, so the other scales are worked out from its PM readings. */
 const particles = (p: LatLon): [number | null, number | null] => {
   const m = monitors.find((x) => near(x, p)) ?? australia.find((x) => near(x, p));
   if (m) return [m.pm25, 'pm10' in m ? (m.pm10 as number) : null];
@@ -42,14 +42,14 @@ const particles = (p: LatLon): [number | null, number | null] => {
   return [r?.[2] ?? null, r?.[3] ?? null];
 };
 const onScale = (list: CityAqi[], scale: ScaleId): CityAqi[] =>
-  scale === 'us' ? list : list.flatMap((c) => { const aqi = pmIndex('in', ...particles(c)); return aqi == null ? [] : [{ ...c, aqi }]; });
+  scale === 'us' ? list : list.flatMap((c) => { const aqi = pmIndex(scale, ...particles(c)); return aqi == null ? [] : [{ ...c, aqi }]; });
 
 const api = {
   nearby: ([p, scale]: [LatLon, ScaleId]): Nearby => {
     const m = monitors.find((x) => near(x, p));
-    return { town: null, live: m ? { by: 'station', km: 0, at: frozen.monitorsAt, aqi: pmIndex(scale, m.pm25, null)! } : null };
+    return { town: null, live: m ? { by: 'station', km: 0, at: frozen.monitorsAt, aqi: pmIndex(scale, m.pm25, null)!, on: pmIndices(m.pm25, null) } : null };
   },
-  sensors: () => toLayer(monitors.map((m) => ({ ...m, india: pmIndex('in', m.pm25, null)!, t: frozen.monitorsAt, pm10: null, official: true, network: m.cc === 'IN' ? 'CPCB' : 'AirNow' }))),
+  sensors: () => toLayer(monitors.map((m) => ({ ...m, on: pmIndices(m.pm25, null), t: frozen.monitorsAt, pm10: null, official: true, network: m.cc === 'IN' ? 'CPCB' : 'AirNow' }))),
   region: ([b, , use]: [Bounds, number, { scale: ScaleId }]): RegionResult => ({
     cities: onScale(everywhere, use.scale).filter((c) => c.lat >= b.south && c.lat <= b.north && [0, 360, -360].some((t) => c.lon + t >= b.west && c.lon + t <= b.east)),
     at,
@@ -58,7 +58,9 @@ const api = {
   cities: ([scale]: [ScaleId]): CitiesResult => ({ cities: onScale(cities, scale), at, missing: 0, snapshot: true }),
   point: ([p, scale]: [LatLon, ScaleId]): PointDetail => {
     const d = pointUs(p);
-    return scale === 'us' ? d : { ...d, aqi: pmIndex('in', d.pollutants.pm25 ?? null, d.pollutants.pm10 ?? null), hourly: { ...d.hourly, aqi: [] } };
+    const pm = [d.pollutants.pm25 ?? null, d.pollutants.pm10 ?? null] as const;
+    const on = pmIndices(...pm);
+    return scale === 'us' ? { ...d, on } : { ...d, on, aqi: pmIndex(scale, ...pm), hourly: { ...d.hourly, aqi: [] } };
   },
   search: ([q]: [string]): Place[] => [
     ...[['Australia', 'AU'], ['India', 'IN'], ['United States of America', 'US']].filter(([n, cc]) => n!.toLowerCase().startsWith(q.toLowerCase()) || cc!.toLowerCase() === q.slice(0, 2).toLowerCase() && q.length < 4).map(([name, cc]) => ({ name: name!, cc: cc!, region: 'Country', lat: 0, lon: 0, country: true })),
